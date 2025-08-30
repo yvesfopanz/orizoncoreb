@@ -1,0 +1,90 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements. See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership. The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License. You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+
+version: "3.8"
+
+services:
+  db:
+    image: mariadb:10.6
+    environment:
+      MYSQL_ROOT_PASSWORD: mysql
+      MYSQL_DATABASE: fineract_tenants
+    volumes:
+      - db_data:/var/lib/mysql
+      # Init script to create fineract_default and app user
+      - ./config/db-init/00-init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--password=mysql"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks:
+      - fineract-net
+
+  fineract:
+    image: apache/fineract:latest
+    volumes:
+      - "./config/docker/logback/logback-override.xml:/app/logback-override.xml"
+      - "./config/docker/aws/etc/credentials:/etc/aws/credentials:ro"
+      - "./build/fineract/logs:/var/logs/fineract:rw"
+    ports:
+      - "8080:8080"
+      - "8443:8443"
+    command: >
+      java -jar /app/fineract-provider.jar
+      --server.port=8080
+      --server.address=0.0.0.0
+    env_file:
+      - ./config/docker/env/fineract.env
+      - ./config/docker/env/fineract-common.env
+      - ./config/docker/env/fineract-mariadb.env
+    environment:
+      # Tenants DB connection
+      FINERACT_HIKARI_DRIVER_SOURCE_CLASS_NAME: org.mariadb.jdbc.Driver
+      FINERACT_HIKARI_JDBC_URL: jdbc:mariadb://db:3306/fineract_tenants?allowPublicKeyRetrieval=true&useSSL=false
+      FINERACT_HIKARI_USERNAME: root
+      FINERACT_HIKARI_PASSWORD: mysql
+
+      # Default tenant DB connection
+      FINERACT_DEFAULT_TENANTDB_HOSTNAME: db
+      FINERACT_DEFAULT_TENANTDB_PORT: 3306
+      FINERACT_DEFAULT_TENANTDB_NAME: fineract_default
+      FINERACT_DEFAULT_TENANTDB_UID: root
+      FINERACT_DEFAULT_TENANTDB_PWD: mysql
+      FINERACT_DEFAULT_TENANTDB_IDENTIFIER: default
+      FINERACT_DEFAULT_TENANTDB_TIMEZONE: Asia/Kolkata
+
+      FINERACT_SERVER_SSL_ENABLED: "false"
+
+      # ✅ Kafka Eventing
+      event.notifications.enabled: "true"
+      event.notifications.processor.kafka.enabled: "true"
+      event.notifications.processor.kafka.broker: kafka:9092
+      event.notifications.processor.kafka.topic: fineract-events
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - fineract-net
+
+volumes:
+  db_data: {}
+
+networks:
+  fineract-net:
+    external: true
